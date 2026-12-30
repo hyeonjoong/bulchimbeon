@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "bulchimbeon"
-version = "0.1.0"
+version = "0.1.1"
 description = "Wraps one unattended agent job and judges whether it really did its work."
 readme = "README.md"
 license = "MIT"

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .answer import Answer, default_phrase, failure_kind, own_phrase, read_answer, read_tail, reset_time, tidy
-from .conditions import TooMany, absent, difference, judge_command, judge_file, marks, snapshot
+from .conditions import TooMany, absent, difference, judge_command, judge_file, marks, old_contents, same_as, snapshot
 from .job import Job, JobError, count, read_job
 from .proc import WINDOWS, Agent, Tree
 from .schedule import missed, say_length, times_between
@@ -41,7 +41,7 @@ def say(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
-def judge(job: Job, answer: Answer, code: int, before: dict, untouched: dict, started: datetime) -> tuple[list[str], list[str], list[str]]:
+def judge(job: Job, answer: Answer, code: int, before: dict, old: dict, untouched: dict, started: datetime) -> tuple[list[str], list[str], list[str]]:
     """Problems, notes and output files of a run whose agent ended by itself."""
     problems, notes, files = [], [], []
     if answer.is_error:
@@ -65,7 +65,11 @@ def judge(job: Job, answer: Answer, code: int, before: dict, untouched: dict, st
             problems.append(problem)
             broken = True
         elif rule.new:
-            proof = True
+            same = [same_as(p, old) for p in good]
+            if None in same:
+                proof = True
+            else:  # touched, copied, or written again with the same result: nobody can tell, so it proves nothing
+                notes.append(f"{good[0].name} holds the same contents as {same[0].name} before the run, so it does not prove new work")
     for rule in job.commands:
         problem = judge_command(job, rule)
         if problem:
@@ -101,7 +105,7 @@ def program(command: list[str]) -> list[str]:
     return [shutil.which(command[0]) or command[0], *command[1:]] if WINDOWS else command
 
 
-def one_try(store: Store, job: Job, stem: Path, untouched: dict, started: datetime, record: dict[str, Any]) -> Try:
+def one_try(store: Store, job: Job, stem: Path, old: dict, untouched: dict, started: datetime, record: dict[str, Any]) -> Try:
     result = Try()
     out, err, asked = stem.with_name(stem.name + ".out"), stem.with_name(stem.name + ".err"), stem.with_name(stem.name + ".prompt")
     prompt = job.prompt.replace("{date}", started.strftime("%Y-%m-%d"))
@@ -138,7 +142,7 @@ def one_try(store: Store, job: Job, stem: Path, untouched: dict, started: dateti
     if not answer.text and not answer.is_json:
         answer.text = read_tail(err)[0].strip()[-2000:] if agent.process.returncode else ""
     code = agent.process.returncode
-    result.problems, notes, result.files = judge(job, answer, code, before, untouched, started)
+    result.problems, notes, result.files = judge(job, answer, code, before, old, untouched, started)
     result.notes += notes
     result.text = answer.text
     if answer.is_error or code != 0:
@@ -281,10 +285,10 @@ def locked_run(store: Store, job: Job, record: dict[str, Any], started: datetime
     costs: list[float] = []
     number, result, unknown_cost = 0, Try(), False
     try:
-        untouched = snapshot(job, started)
+        untouched, known = snapshot(job, started), old_contents(job, started)
         while True:
             number += 1
-            result = one_try(store, job, store.transcripts(job.name) / f"{stem}-{number}", untouched, started, record)
+            result = one_try(store, job, store.transcripts(job.name) / f"{stem}-{number}", known, untouched, started, record)
             if result.cost is None:
                 unknown_cost = True
             else:

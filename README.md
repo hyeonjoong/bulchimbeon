@@ -93,8 +93,9 @@ An unknown key is an error, so a typing mistake cannot switch a check off. Any a
 
 ## How it judges
 
-- A default phrase such as "could not" is a failure when nothing proves the work. When a file under `[[file]]` was written in this run and every file and command condition holds, it is only a note, because a good report may say that two links could not be opened. A `[[command]]` alone does not excuse the phrase, as it may have held before the run too. Your own `fail_phrases` always count.
+- A default phrase such as "could not" is a failure when nothing proves the work. When a file under `[[file]]` was written in this run with contents that were not there before, and every file and command condition holds, it is only a note, because a good report may say that two links could not be opened. A `[[command]]` alone does not excuse the phrase, as it may have held before the run too. Your own `fail_phrases` always count.
 - "New" means that the file differs in time, size or identity from before the run (after a repeat: from before the last try). The clock is not used, so a clock that jumps does not matter.
+- If the contents of a new file are the same as before the run, the file was touched, copied, or written again with the same result. The program cannot tell which, so the run gets a note, and the file does not excuse a phrase such as "could not". The comparison covers the files the path matches, those for other dates, and files with the same ending in the same folder, up to 16 MB each and 256 MB together, newest first.
 - A repeat happens only if the JSON shows that the model had not written a single token, so nothing can have been done. Set `safe = true` if running twice does no harm. After a usage limit it waits until the reset time in the message, up to `max_wait_minutes`. Without a readable reset time it does not repeat.
 - The lock belongs to the operating system and goes away with its holder. If bulchimbeon itself is killed, the next run ends what the old one left running, logs it as interrupted, and goes on.
 - At the time limit the agent and its descendants get a signal, and 5 seconds later one that cannot be ignored. Processes that the agent leaves behind after a normal end are ended too. Only processes that descend from the agent are ended, known by number and start time, never by name.
@@ -125,12 +126,12 @@ It exits with 1 if a job failed, is overdue or never ran, so another monitor can
 
 ## Limits
 
-- It checks what you wrote down. A file with the right shape and invented contents passes, and so does an old file that the agent only touched or copied. Use `[[command]]` for a real check. A command that already holds before the run proves nothing about the run; `bulchimbeon check` shows whether it does.
+- It checks what you wrote down. A file with the right shape and invented contents passes. An old file that the agent only touched or copied passes with a note if the answer sounds fine. Use `[[command]]` for a real check. A command that already holds before the run proves nothing about the run; `bulchimbeon check` shows whether it does.
 - The cost limit is read after the run. It fails the job and stops repeats, but cannot stop a run halfway. For that, add `--max-budget-usd` to the Claude command.
 - A machine that is asleep cannot send a notice. Missed runs show up at the next run and in `status`.
 - The time limit counts time awake on macOS and Linux.
 - Descendants are found with `ps` every 3 seconds. A process that starts its own session and loses its parent between two looks can get away. On Windows `taskkill` is used, and left processes of a killed run are not cleaned up.
-- If you edit a file under `unchanged` while the job runs, that counts as a change. Folders named `.git` are left out.
+- If you edit a file under `unchanged` while the job runs, that counts as a change. Folders named `.git` are left out, and linked folders inside a named folder are not entered.
 - A broken job file is logged and shown in `status`, but gives no notice, because the notice command is in that file.
 - Transcripts are never deleted, and they hold whatever the agent printed, secrets included. A new home folder is readable only by you on macOS and Linux. Hiding keys in the log works by pattern and will miss some.
 - A `[[command]]` that runs over its time is ended, but not what it started itself.

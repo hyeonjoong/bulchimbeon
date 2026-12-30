@@ -22,6 +22,7 @@ from .job import CommandRule, FileRule, Job, count
 READ_LIMIT = 64 * 1024 * 1024
 HASH_LIMIT = 16 * 1024 * 1024
 MANY = 20_000
+OLD_LIMIT = 256 * 1024 * 1024  # read at most this much before a run to know old contents again
 
 
 class TooMany(Exception):
@@ -51,6 +52,40 @@ def mark(path: Path) -> tuple[int, int, int] | None:
 
 def marks(job: Job, started: datetime) -> dict[Path, tuple[int, int, int] | None]:
     return {path: mark(path) for rule in job.files for path in matches(job.folder, with_date(rule.path, started))}
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def old_contents(job: Job, started: datetime) -> dict[str, Path]:
+    """Contents before the run of the files a rule names, of those for other dates, and of files of the same kind beside them."""
+    found: set[Path] = set()
+    for rule in job.files:
+        if rule.new:
+            found.update(matches(job.folder, with_date(rule.path, started)))
+            any_date = Path(rule.path.replace("{date}", "*"))
+            found.update(matches(job.folder, str(any_date)))
+            if not glob.has_magic(str(any_date.parent)):
+                found.update(matches(job.folder, str(any_date.parent / f"*{any_date.suffix}")))
+    old: dict[str, Path] = {}
+    total = 0
+    for (_, size, _), path in sorted(((m, p) for p in found if (m := mark(p))), reverse=True):  # the newest first
+        if 0 < size <= HASH_LIMIT and total + size <= OLD_LIMIT:
+            total += size
+            try:
+                old[digest(path)] = path
+            except OSError:
+                pass
+    return old
+
+
+def same_as(path: Path, old: dict[str, Path]) -> Path | None:
+    """The file that held the same contents before the run, if there was one."""
+    try:
+        return old.get(digest(path)) if old and path.stat().st_size <= HASH_LIMIT else None
+    except OSError:
+        return None
 
 
 def file_problem(path: Path, rule: FileRule) -> str | None:
@@ -142,12 +177,13 @@ def judge_command(job: Job, rule: CommandRule) -> str | None:
 
 
 def picture(path: Path) -> str:
-    if path.is_symlink():
-        return "link " + os.readlink(path)
+    link = f"link {os.readlink(path)} " if path.is_symlink() else ""
+    if link and not path.is_file():
+        return link
     info = path.stat()
     if info.st_size > HASH_LIMIT:
-        return f"{info.st_size} {info.st_mtime_ns}"
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+        return f"{link}{info.st_size} {info.st_mtime_ns}"
+    return link + digest(path)
 
 
 def roots(job: Job, entry: str, started: datetime) -> list[Path]:
@@ -177,10 +213,12 @@ def snapshot(job: Job, started: datetime) -> dict[str, str]:
 
     for entry in job.unchanged:
         for start in roots(job, entry, started):
-            if start.is_dir() and not start.is_symlink():
+            if start.is_dir():
+                if start.is_symlink():
+                    add(start)
                 for folder, folders, files in os.walk(start):
                     folders[:] = [f for f in folders if f != ".git"]
-                    for file in files:
+                    for file in files + [f for f in folders if Path(folder, f).is_symlink()]:  # a linked folder below is not entered
                         add(Path(folder, file))
             elif start.exists() or start.is_symlink():
                 add(start)

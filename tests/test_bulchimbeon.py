@@ -117,7 +117,7 @@ def test_a_default_phrase_is_a_note_when_the_work_is_there_and_an_own_phrase_is_
     code, line = post.job(agent, FILE).run()
     assert code == 0
     assert line["notes"] == ['the answer sounds like "could not": Two links could not be opened. The rest is in the report.']
-    code, line = post.job(agent, FILE + '[answer]\nfail_phrases = ["links could not"]\n').run()
+    code, line = post.job(agent.replace("'x'", "'y'"), FILE + '[answer]\nfail_phrases = ["links could not"]\n').run()
     assert (code, line["reason"]) == (1, 'the answer says "links could not"')
 
 
@@ -735,3 +735,60 @@ def test_entries_with_spaces_and_korean(tmp_path, capsys):
     units = re.findall(r"^# ~/.config/systemd/user/(.+)$", out["systemd"], re.M)
     assert len(units) == 2 and all(re.fullmatch(r"bulchimbeon-[0-9a-f]{8}\.(service|timer)", u) for u in units)
     assert "100%%" in out["systemd"]
+
+
+# old contents are no proof of new work
+
+SORRY = "I could not reach the server, so I used what was there."
+
+
+@pytest.mark.parametrize(
+    "agent, path, source",
+    [
+        ("os.utime('2026-01-01.md', (1, 1))", "2026-01-01.md", "2026-01-01.md"),
+        ("import shutil; shutil.copy('2026-01-01.md', time.strftime('%Y-%m-%d') + '.md')", "{date}.md", "2026-01-01.md"),
+        ("import shutil; shutil.copy('2026-01-01.md', 'report.md')", "report.md", "2026-01-01.md"),
+        ("os.replace('2026-01-01.md', 'report.md')", "report.md", "2026-01-01.md"),
+    ],
+)
+def test_an_old_file_touched_copied_or_renamed_does_not_excuse_the_answer(post, agent, path, source):
+    old = post.work / "2026-01-01.md"
+    old.write_text("an old report", encoding="utf-8")
+    rule = f'[[file]]\npath = "{path}"\n'
+    code, line = post.job(f"{agent}\nprint({reply(SORRY)!r})", rule).run()
+    assert (code, line["reason"]) == (1, f'the answer sounds like "could not": {SORRY}')
+    written = Path(line["files"][0]).name
+    assert line["notes"] == [f"{written} holds the same contents as {source} before the run, so it does not prove new work"]
+
+
+def test_the_same_result_written_again_is_good_with_a_note(post):
+    assert post.job(WRITES, FILE).run()[1]["notes"] == []
+    code, line = post.run()
+    assert (code, line["reason"]) == (0, "all conditions met")
+    assert line["notes"] == ["report.md holds the same contents as report.md before the run, so it does not prove new work"]
+
+
+def test_one_new_file_beside_a_copy_is_proof(post):
+    (post.work / "a.md").write_text("old", encoding="utf-8")
+    agent = f"open('b.md', 'w').write('old')\nopen('c.md', 'w').write('fresh')\nprint({reply(SORRY)!r})"
+    code, line = post.job(agent, '[[file]]\npath = "*.md"\n').run()
+    assert (code, line["notes"]) == (0, [f'the answer sounds like "could not": {SORRY}'])
+
+
+@posix_only
+def test_unchanged_sees_through_links(post):
+    outside = post.home.parent / "outside"
+    (outside / "sub").mkdir(parents=True)
+    (outside / "a.csv").write_text("1", encoding="utf-8")
+    (post.work / "a.csv").symlink_to(outside / "a.csv")
+    (post.work / "data").symlink_to(outside)
+    agent = f"open('a.csv', 'w').write('2')\nprint({reply()!r})"
+    assert post.job(agent, top='unchanged = ["a.csv"]').run()[1]["reason"] == "must not change, but a.csv was changed"
+    agent = f"open('data/new.csv', 'w').write('2')\nprint({reply()!r})"
+    assert post.job(agent, top='unchanged = ["data"]').run()[1]["reason"] == "must not change, but data/new.csv was added"
+
+
+def test_a_job_named_like_the_lock_of_the_log_does_not_wait_for_itself(post):
+    start = time.monotonic()
+    assert post.job(WRITES, FILE, name="_log").run("_log")[0] == 0
+    assert time.monotonic() - start < 20

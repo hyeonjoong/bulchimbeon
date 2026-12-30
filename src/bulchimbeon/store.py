@@ -82,7 +82,7 @@ class Store:
 
     def append(self, record: dict[str, Any]) -> None:
         self.make()
-        lock = Lock(self.home / "locks" / "_log.lock")
+        lock = Lock(self.home / "locks" / "runs.jsonl.lock")
         lock.take(wait=30)  # write even without it: a line at risk is better than no line
         try:
             with self.log.open("a+b") as handle:
