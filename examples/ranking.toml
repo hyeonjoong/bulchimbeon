@@ -1,0 +1,26 @@
+# The job from the real trial in the README. Try it in an empty folder that holds visitors.csv
+# (city,visitors and three rows): bulchimbeon run ./ranking.toml
+
+unchanged = ["visitors.csv"]
+
+[agent]
+prompt = "Read visitors.csv and write ranking.csv with the header rank,city,visitors, sorted by visitors, highest first."
+folder = "."
+command = ["claude", "-p", "--output-format", "json", "--model", "haiku", "--tools", "Read,Write", "--allowedTools", "Read,Write"]
+
+[limits]
+minutes = 3
+cost_usd = 0.5
+
+[repeat]
+times = 1
+
+[[file]]
+path = "ranking.csv"
+format = "csv"
+rows = 3
+contains = "1,Seoul,120"
+
+[schedule]
+at = ["07:00"]
+days = ["mon", "tue", "wed", "thu", "fri"]
